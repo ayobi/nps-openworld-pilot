@@ -392,6 +392,32 @@ def release_ranges(path: Path) -> list[dict]:
     return [r for r in releases if r["ids"]]
 
 
+def release_split(records: list[dict], rel: dict) -> tuple[list[dict], list[dict]]:
+    """(reference, queries) for one release: entries added before its first ID, and its own entries."""
+    first = min(rel["ids"])
+    reference = [r for r in records if r["id"] is not None and r["id"] < first]
+    queries = [r for r in records if r["id"] in rel["ids"]]
+    return reference, queries
+
+
+def check_release_order(releases: list[dict]) -> list[dict]:
+    """Releases whose entry IDs are undercut by a later release's.
+
+    The reference library for a release is every entry with a lower ID, which only
+    reconstructs the library as it stood if IDs rise with release order. A later release
+    that adds IDs below this one's first ID (a backfill, a renumbering, a correction)
+    would leak future entries into this release's historical reference set. Returns one
+    dict per affected release, empty when the changelog is strictly increasing.
+    """
+    problems = []
+    for i, rel in enumerate(releases):
+        later = set().union(set(), *(r["ids"] for r in releases[i + 1:]))
+        leaked = sorted(n for n in later if n < min(rel["ids"]))
+        if leaked:
+            problems.append({"release": rel["release"], "first_id": min(rel["ids"]), "leaked": leaked})
+    return problems
+
+
 def red_names(path: Path) -> set[str] | None:
     """Names the SWGDRUG compound list marks in red (new in the latest version)."""
     try:
@@ -616,12 +642,14 @@ def main(argv: list[str] | None = None) -> None:
     if args.changelog:
         releases = release_ranges(args.changelog.expanduser())
         print(f"Changelog: {len(releases)} releases list added entry IDs\n")
+        for problem in check_release_order(releases):
+            print(f"WARNING: {len(problem['leaked'])} entries added after {problem['release']} have "
+                  f"IDs below its first ({problem['first_id']}), so they sit in its reference set: "
+                  f"{problem['leaked'][:8]}{' ...' if len(problem['leaked']) > 8 else ''}", file=sys.stderr)
         print(f"{'release':12s} {'date':10s} {'queries':>7s} {'known':>5s} "
               f"{'wrong >=800':>12s} {'wrong >=900':>12s}")
         for rel in releases:
-            first = min(rel["ids"])
-            ref = [r for r in records if r["id"] < first]
-            queries = [r for r in records if r["id"] in rel["ids"]]
+            ref, queries = release_split(records, rel)
             if not ref or not queries:
                 continue
             got = run_queries(queries, ref, rel["release"], rel["date"])

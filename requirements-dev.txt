@@ -1,0 +1,4 @@
+# Test dependencies. The suite uses synthetic fixtures only, so it runs on a clean
+# checkout before ./get_data.sh: python -m pytest
+-r requirements.txt
+pytest>=8.0
